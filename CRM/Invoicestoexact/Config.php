@@ -42,6 +42,7 @@ class CRM_Invoicestoexact_Config {
   private $_organizationDetailsCustomGroup = [];
   private $_individualDetailsCustomGroup = [];
   private $_currentMembershipStatusId = NULL;
+  private $_invoiceParticipantStatusId = NULL;
   private $_typesOfMemberContactCustomField = [];
   private $_employerRelationshipTypeId = NULL;
   private $_primaryMemberContactRelationshipTypeId = NULL;
@@ -79,6 +80,15 @@ class CRM_Invoicestoexact_Config {
     }
     catch (CiviCRM_API3_Exception $ex) {
       CRM_Core_Error::debug_log_message(ts('Could not find a membership status Current in') . __METHOD__ . ' (extension org.bemas.invoicestoexact)');
+    }
+    try {
+      $this->_invoiceParticipantStatusId = civicrm_api3('ParticipantStatusType', 'getvalue', [
+        'name' => 'Invoiced',
+        'return' => 'id',
+      ]);
+    }
+    catch (CiviCRM_API3_Exception $ex) {
+      CRM_Core_Error::debug_log_message(ts('Could not find a participant status Invoiced in') . __METHOD__ . ' (extension org.bemas.invoicestoexact)');
     }
     try {
       $this->_employerRelationshipTypeId = civicrm_api3('RelationshipType', 'getvalue', [
@@ -139,6 +149,9 @@ class CRM_Invoicestoexact_Config {
     return $this->_currentMembershipStatusId;
   }
 
+  public function getInvoicedParticipantStatusId() {
+    return $this->_invoiceParticipantStatusId;
+  }
 
   /**
    * Getter for exact client ID

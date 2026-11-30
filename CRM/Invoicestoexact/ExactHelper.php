@@ -207,11 +207,13 @@ class CRM_Invoicestoexact_ExactHelper {
         self::saveContributionCustomData($sentErrorCustomFieldId, 0, $contributionID);
         self::saveContributionCustomData($errorMessageCustomFieldId, '', $contributionID);
 
-        // Event Fee: the participant status is left untouched (Registered /
-        // Attended); "invoiced" is tracked by the order number on the contribution.
         if ($daoContrib->financial_type == 'Member Dues') {
           // update membership status
           self::updateMembershipToCurrent($contributionID);
+        }
+        elseif ($daoContrib->financial_type == 'Event Fee') {
+          // update the participant status
+          self::updateParticipantToInvoiced($contributionID);
         }
       }
       else {
@@ -265,6 +267,34 @@ class CRM_Invoicestoexact_ExactHelper {
     }
   }
 
+  static function updateParticipantToInvoiced($contributionId) {
+    // first get membership id, will be false if not a membership
+    $participant = self::getParticipantForContribution($contributionId);
+    if ($participant) {
+      try {
+        // api gives error about role_id?!?, so we do it via SQL
+        $sql = 'update civicrm_participant set status_id = %1 where id = %2';
+        $sqlParams = [
+          1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
+          2 => [$participant['id'], 'Integer'],
+        ];
+        CRM_Core_DAO::executeQuery($sql, $sqlParams);
+
+        // update the related participants
+        $sql = 'update civicrm_participant set status_id = %1 where registered_by_id = %2 and status_id in (1, 2)';
+        $sqlParams = [
+          1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
+          2 => [$participant['id'], 'Integer'],
+        ];
+        CRM_Core_DAO::executeQuery($sql, $sqlParams);
+      }
+      catch (CiviCRM_API3_Exception $ex) {
+        CRM_Core_Error::debug_log_message(ts('Could not set participant with id ' . $participant['id']
+          . ' to ' . $participant['status_id'] . ' with API Participant create in ' . __METHOD__ . '(extension org.bemas.invoicestoexact): ' . $ex->getMessage()));
+      }
+    }
+  }
+
   /**
    * Method to get membership with contribution id
    *
@@ -278,6 +308,19 @@ class CRM_Invoicestoexact_ExactHelper {
         'return' => 'membership_id'
       ]);
       return civicrm_api3('Membership', 'getsingle', ['id' => $membershipId]);
+    }
+    catch (CiviCRM_API3_Exception $ex) {
+      return FALSE;
+    }
+  }
+
+  static function getParticipantForContribution($contributionId) {
+    try {
+      $participantId = civicrm_api3('ParticipantPayment', 'getvalue', [
+        'contribution_id' => $contributionId,
+        'return' => 'participant_id'
+      ]);
+      return civicrm_api3('Participant', 'getsingle', ['id' => $participantId]);
     }
     catch (CiviCRM_API3_Exception $ex) {
       return FALSE;
