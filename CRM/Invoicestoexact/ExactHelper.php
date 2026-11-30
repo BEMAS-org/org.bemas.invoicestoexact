@@ -91,26 +91,52 @@ class CRM_Invoicestoexact_ExactHelper {
           $salesInvoice->YourRef = $daoContrib->po;
         }
 
+        // event code fallback for price option lines (see getEventCodeFallback())
+        $eventCodeFallback = self::getEventCodeFallback($contributionID, $daoContrib->financial_type);
+
         // add the invoice lines
         $sql = "select * from civicrm_line_item where contribution_id = $contributionID";
         $daoContribLines = CRM_Core_DAO::executeQuery($sql);
         $salesInvoiceLines = [];
         $line = -1;
         while ($daoContribLines->fetch()) {
-          // extra check on unit price in case drinks or food = 0
-          if ($daoContribLines->unit_price > 0) {
+          // extra check on unit price in case drinks or food = 0, and skip lines with
+          // qty = 0: core keeps lines cancelled by a fee change with qty = 0, and they
+          // add nothing to the invoice amount (but would fail the article lookup)
+          if ($daoContribLines->unit_price > 0 && (float) $daoContribLines->qty != 0) {
             $line++;
+
+            // the article code sent to Exact (also used as cost center below)
+            $itemCode = $daoContribLines->label;
+            $canFallBackToEventCode = isset($eventCodeFallback['line_ids'][(int) $daoContribLines->id]);
 
             // create the invoice line
             $salesInvoiceLine = new \Picqer\Financials\Exact\SalesInvoiceLine($exactOL->exactConnection);
             if ($isDebugDryRunEnabled) {
               // Offline dry run: keep local article code in payload without resolving Exact GUID.
               $salesInvoiceLine->Item = $daoContribLines->label;
+              if ($canFallBackToEventCode) {
+                Civi::log()->debug('Invoicestoexact dry run, contribution ID ' . $contributionID . ', line item ID ' . $daoContribLines->id
+                  . ': if article "' . $daoContribLines->label . '" is not found in Exact, event code "' . $eventCodeFallback['event_code'] . '" will be used instead.');
+              }
             }
             else {
               // find the product (article)
               $itemFinder = new \Picqer\Financials\Exact\Item($exactOL->exactConnection);
               $i = $itemFinder->filter("Code eq '" . $daoContribLines->label . "'");
+              if (count($i) !== 1 && $canFallBackToEventCode) {
+                // Price option label (e.g. "Voor werknemers van bedrijven die lid zijn
+                // van BEMAS") on a pre-split event registration: Exact does not know it,
+                // so retry with the event code. Labels that Exact does know are never
+                // replaced, so nothing changes for invoices that already worked.
+                $i = $itemFinder->filter("Code eq '" . $eventCodeFallback['event_code'] . "'");
+                if (count($i) !== 1) {
+                  throw new Exception('artikel ' . $daoContribLines->label . ' niet gevonden (ook niet als eventcode ' . $eventCodeFallback['event_code'] . ')');
+                }
+                $itemCode = $eventCodeFallback['event_code'];
+                Civi::log()->info('Invoicestoexact: contribution ID ' . $contributionID . ', line item ID ' . $daoContribLines->id
+                  . ': article "' . $daoContribLines->label . '" not found in Exact, event code "' . $itemCode . '" used instead.');
+              }
               if (count($i) !== 1) {
                 throw new Exception('artikel ' . $daoContribLines->label . ' niet gevonden');
               }
@@ -126,7 +152,7 @@ class CRM_Invoicestoexact_ExactHelper {
                 $salesInvoiceLine->CostCenter = 'LIDM' . date('y');
               }
               else {
-                $salesInvoiceLine->CostCenter = $daoContribLines->label;
+                $salesInvoiceLine->CostCenter = $itemCode;
               }
             }
             else {
@@ -181,13 +207,11 @@ class CRM_Invoicestoexact_ExactHelper {
         self::saveContributionCustomData($sentErrorCustomFieldId, 0, $contributionID);
         self::saveContributionCustomData($errorMessageCustomFieldId, '', $contributionID);
 
+        // Event Fee: the participant status is left untouched (Registered /
+        // Attended); "invoiced" is tracked by the order number on the contribution.
         if ($daoContrib->financial_type == 'Member Dues') {
           // update membership status
           self::updateMembershipToCurrent($contributionID);
-        }
-        elseif ($daoContrib->financial_type == 'Event Fee') {
-          // update the participant status
-          self::updateParticipantToInvoiced($contributionID);
         }
       }
       else {
@@ -241,34 +265,6 @@ class CRM_Invoicestoexact_ExactHelper {
     }
   }
 
-  static function updateParticipantToInvoiced($contributionId) {
-    // first get membership id, will be false if not a membership
-    $participant = self::getParticipantForContribution($contributionId);
-    if ($participant) {
-      try {
-        // api gives error about role_id?!?, so we do it via SQL
-        $sql = 'update civicrm_participant set status_id = %1 where id = %2';
-        $sqlParams = [
-          1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
-          2 => [$participant['id'], 'Integer'],
-        ];
-        CRM_Core_DAO::executeQuery($sql, $sqlParams);
-
-        // update the related participants
-        $sql = 'update civicrm_participant set status_id = %1 where registered_by_id = %2 and status_id in (1, 2)';
-        $sqlParams = [
-          1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
-          2 => [$participant['id'], 'Integer'],
-        ];
-        CRM_Core_DAO::executeQuery($sql, $sqlParams);
-      }
-      catch (CiviCRM_API3_Exception $ex) {
-        CRM_Core_Error::debug_log_message(ts('Could not set participant with id ' . $participant['id']
-          . ' to ' . $participant['status_id'] . ' with API Participant create in ' . __METHOD__ . '(extension org.bemas.invoicestoexact): ' . $ex->getMessage()));
-      }
-    }
-  }
-
   /**
    * Method to get membership with contribution id
    *
@@ -288,16 +284,93 @@ class CRM_Invoicestoexact_ExactHelper {
     }
   }
 
-  static function getParticipantForContribution($contributionId) {
-    try {
-      $participantId = civicrm_api3('ParticipantPayment', 'getvalue', [
-        'contribution_id' => $contributionId,
-        'return' => 'participant_id'
-      ]);
-      return civicrm_api3('Participant', 'getsingle', ['id' => $participantId]);
+  /**
+   * Event code fallback for the article lookup of a pre-split event registration.
+   *
+   * Registrations through a CiviCRM form on an event whose price set has a CAT-*
+   * option (e.g. added by the catering automation) keep the price option label on
+   * the event line (e.g. "Voor werknemers van bedrijven die lid zijn van BEMAS"),
+   * which is not an Exact article. sendInvoice() then retries with the event code,
+   * but only for the line items returned here:
+   * - financial type Event Fee, and the contribution has a CAT-* line (unit_price > 0),
+   *   i.e. the same contributions the invoicing form leaves as they are,
+   * - not a CAT-* line itself,
+   * - an option of a price set of the participant's event (regular or discount),
+   *   so lines of other products/events in the same order are never touched.
+   * The participant is chosen as in the invoicing form (highest participant ID).
+   *
+   * @param int $contributionID
+   * @param string $financialType
+   *
+   * @return array
+   *   ['event_code' => string, 'line_ids' => [line item ID => TRUE]], empty when not applicable.
+   */
+  static function getEventCodeFallback($contributionID, $financialType) {
+    $none = ['event_code' => '', 'line_ids' => []];
+    if ($financialType !== 'Event Fee') {
+      return $none;
     }
-    catch (CiviCRM_API3_Exception $ex) {
-      return FALSE;
+
+    try {
+      $hasCateringLine = CRM_Core_DAO::singleValueQuery("
+        SELECT COUNT(*) FROM civicrm_line_item
+        WHERE contribution_id = %1 AND label LIKE 'CAT-%' AND unit_price > 0
+      ", [1 => [(int) $contributionID, 'Integer']]);
+      if (!$hasCateringLine) {
+        return $none;
+      }
+
+      $participant = CRM_Core_DAO::executeQuery("
+        SELECT p.event_id, e.title event_title
+        FROM civicrm_participant_payment pp
+        INNER JOIN civicrm_participant p ON p.id = pp.participant_id
+        INNER JOIN civicrm_event e ON e.id = p.event_id
+        WHERE pp.contribution_id = %1
+        ORDER BY p.id DESC
+        LIMIT 1
+      ", [1 => [(int) $contributionID, 'Integer']]);
+      if (!$participant->fetch()) {
+        return $none;
+      }
+
+      // same rule as the invoicing form: the code is the part of the title before " - "
+      $titleParts = explode(' - ', (string) $participant->event_title);
+      $eventCode = trim($titleParts[0]);
+      if (count($titleParts) < 2 || $eventCode === '') {
+        return $none;
+      }
+
+      $lines = CRM_Core_DAO::executeQuery("
+        SELECT li.id
+        FROM civicrm_line_item li
+        INNER JOIN civicrm_price_field pf ON pf.id = li.price_field_id
+        WHERE li.contribution_id = %1
+          AND li.label NOT LIKE 'CAT-%'
+          AND (
+            pf.price_set_id IN (
+              SELECT pse.price_set_id FROM civicrm_price_set_entity pse
+              WHERE pse.entity_table = 'civicrm_event' AND pse.entity_id = %2
+            )
+            OR pf.price_set_id IN (
+              SELECT d.price_set_id FROM civicrm_discount d
+              WHERE d.entity_table = 'civicrm_event' AND d.entity_id = %2
+            )
+          )
+      ", [
+        1 => [(int) $contributionID, 'Integer'],
+        2 => [(int) $participant->event_id, 'Integer'],
+      ]);
+      $lineIds = [];
+      while ($lines->fetch()) {
+        $lineIds[(int) $lines->id] = TRUE;
+      }
+
+      return $lineIds ? ['event_code' => $eventCode, 'line_ids' => $lineIds] : $none;
+    }
+    catch (Exception $e) {
+      // never block an invoice because of the fallback: behave as before
+      Civi::log()->warning('Invoicestoexact: could not determine event code fallback for contribution ID ' . $contributionID . ': ' . $e->getMessage());
+      return $none;
     }
   }
 
