@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.6
+
+- Fixed event invoices failing with "artikel ... niet gevonden" when the event's price set has a CAT-* catering option (e.g. added by the catering automation) and the registration was made through a CiviCRM form: the event line kept the price option label (e.g. "Voor werknemers van bedrijven die lid zijn van BEMAS"), which is not an Exact article. When Exact does not know such a label, the event code is now used as article and cost center instead. This only applies to options of the participant's own event price set (regular or discount) on contributions with a CAT-* line; labels that Exact does know are never replaced. Every fallback is written to the CiviCRM log, and dry-run logs which lines would fall back.
+- Line items with quantity 0 (kept by CiviCRM when a fee selection is changed after registration) are no longer sent to Exact. They added nothing to the invoice amount, but made the article lookup fail.
+
 ## 1.0.5
 
 - New "Catering days" and "Catering rate" (25/65/Exception) custom fields were added to support automated catering line-item pricing; the invoicing fallback now uses catering days (falling back to total event days) instead of always using total event days for catering calculations.
