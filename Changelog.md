@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.7
+
+Fixes in the event invoice preparation (`InvoiceExact::addOrReplaceLineItems()`, used when the lines are not already split into event + CAT-* lines):
+
+- The catering line added to a single event line was charged for **one day** only, while catering for **all days** was subtracted from the event line, so invoices were too low by catering × (days − 1). The catering line now uses price per day × catering days.
+- Participants registered by this participant (`registered_by_id`) who have **their own contribution** (e.g. website orders) are no longer added to this invoice's quantity or participant list. They were invoiced twice: once here and once on their own contribution.
+- A contribution that pays for **several participants** (website orders, one fee line per participant) is no longer reshaped by position, which turned the second participant's fee line into the catering line. Without catering, the lines keep their amounts and only get the event code as label; with catering, the contribution is refused with "Meerdere deelnemers op één bijdrage zonder aparte cateringlijnen, manueel nakijken".
+- Lines cancelled by a fee change (quantity 0) are no longer reshaped and brought back to life; only active lines are used.
+- The "Gratis deelname" and "Deelnameprijs min de cateringkost is negatief" checks now compare with catering × days instead of one day.
+
 ## 1.0.6
 
 - Fixed event invoices failing with "artikel ... niet gevonden" when the event's price set has a CAT-* catering option (e.g. added by the catering automation) and the registration was made through a CiviCRM form: the event line kept the price option label (e.g. "Voor werknemers van bedrijven die lid zijn van BEMAS"), which is not an Exact article. When Exact does not know such a label, the event code is now used as article and cost center instead. This only applies to options of the participant's own event price set (regular or discount) on contributions with a CAT-* line; labels that Exact does know are never replaced. Every fallback is written to the CiviCRM log, and dry-run logs which lines would fall back.
