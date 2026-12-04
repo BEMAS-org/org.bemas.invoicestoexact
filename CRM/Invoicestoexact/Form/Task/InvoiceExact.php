@@ -239,10 +239,12 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         if ($dao->order_number) {
           throw new Exception('Reeds gefactureerd');
         }
-        if ($dao->event_all_in_price == 0 || ($dao->event_all_in_price - $dao->event_food_price == 0)) {
+        // catering per participant = price per day x number of catering days
+        $cateringPerParticipant = $dao->event_food_price * ($dao->event_num_days ?: 1);
+        if ($dao->event_all_in_price == 0 || ($dao->event_all_in_price - $cateringPerParticipant == 0)) {
           throw new Exception('Gratis deelname');
         }
-        if ($dao->event_all_in_price - $dao->event_food_price < 0) {
+        if ($dao->event_all_in_price - $cateringPerParticipant < 0) {
           throw new Exception( 'Deelnameprijs min de cateringkost is negatief');
         }
         if (empty($dao->participant_exact_id) && empty($dao->employer_exact_id)) {
@@ -250,8 +252,8 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         }
 
         // get the registrations linked to this one
-        $extraParticipantCount = $this->getLinkedParticipantCount($dao->participant_id);
-        $participantList = $this->getFormattedParticipantList($dao->participant_id, $dao->participant_name, $dao->employer_name, $dao->contact_preferred_language);
+        $extraParticipantCount = $this->getLinkedParticipantCount($dao->participant_id, $contributionID);
+        $participantList = $this->getFormattedParticipantList($dao->participant_id, $dao->participant_name, $dao->employer_name, $dao->contact_preferred_language, $contributionID);
         $trainingDates = $this->getFormattedTrainingDates($dao->event_id, $dao->event_start_date);
         if (!empty($trainingDates)) {
           $participantList .= "\n" . $this->translateLabel($dao->contact_preferred_language, 'Datum(s) opleiding') . ': ' . $trainingDates;
@@ -308,19 +310,26 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
     return $retval;
   }
 
-  private function getLinkedParticipantCount($participant_id) {
+  private function getLinkedParticipantCount($participant_id, $contributionID) {
     // get the other participants linked to this registration with status registered or attended with a fee amount > 0
+    // that are paid through this contribution: participants with their own contribution
+    // (e.g. website orders) are invoiced on that one and must not be counted twice
     $sql = "
       select
         count(*)
       from
-        civicrm_participant
+        civicrm_participant p
       where
-        fee_amount > 0
+        p.fee_amount > 0
       and
-        status_id in (1, 2)
+        p.status_id in (1, 2)
       and
-        registered_by_id = $participant_id
+        p.registered_by_id = $participant_id
+      and
+        not exists (
+          select 1 from civicrm_participant_payment pp
+          where pp.participant_id = p.id and pp.contribution_id <> " . (int) $contributionID . "
+        )
     ";
 
     $count = CRM_Core_DAO::singleValueQuery($sql);
@@ -328,7 +337,7 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
     return $count;
   }
 
-  private function getFormattedParticipantList($participant_id, $participant_name, $employer_name, $preferredLanguage = NULL) {
+  private function getFormattedParticipantList($participant_id, $participant_name, $employer_name, $preferredLanguage = NULL, $contributionID = 0) {
     // create array with key = employer, and value = array or participants
     $empl = [];
     $empl[$employer_name] = [$participant_name];
@@ -346,6 +355,11 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         p.status_id in (1, 2)
       and
         p.registered_by_id = $participant_id
+      and
+        not exists (
+          select 1 from civicrm_participant_payment pp
+          where pp.participant_id = p.id and pp.contribution_id <> " . (int) $contributionID . "
+        )
     ";
     $dao = CRM_Core_DAO::executeQuery($sql);
 
@@ -540,6 +554,9 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         'id' => (int) $dao->id,
         'label' => (string) $dao->label,
         'unit_price' => (float) $dao->unit_price,
+        'qty' => (float) $dao->qty,
+        'entity_table' => (string) $dao->entity_table,
+        'entity_id' => (int) $dao->entity_id,
       ];
     }
 
@@ -555,8 +572,41 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
       $event_num_days = 1;
     }
 
+    // Only reshape active lines. Lines cancelled by a fee change keep qty = 0 and
+    // line_total = 0 (core keeps them for the history) and must stay cancelled.
+    $activeLineItems = array_values(array_filter($lineItems, function ($lineItem) {
+      return $lineItem['qty'] != 0 && $lineItem['unit_price'] > 0;
+    }));
+
+    // A contribution that pays for several participants (website orders create
+    // one fee line per participant) must not be reshaped by position: the second
+    // participant's fee line would become the catering line.
+    $participantsWithLines = [];
+    foreach ($activeLineItems as $lineItem) {
+      if ($lineItem['entity_table'] === 'civicrm_participant') {
+        $participantsWithLines[$lineItem['entity_id']] = TRUE;
+      }
+    }
+    if (count($participantsWithLines) > 1) {
+      if ($event_food_price > 0) {
+        throw new Exception('Meerdere deelnemers op één bijdrage zonder aparte cateringlijnen, manueel nakijken');
+      }
+      // No catering: only replace the price option labels by the event code,
+      // amounts stay as they are (one line per participant).
+      foreach ($activeLineItems as $lineItem) {
+        if (stripos($lineItem['label'], 'CAT-') === 0) {
+          continue;
+        }
+        CRM_Core_DAO::executeQuery('update civicrm_line_item set label = %2 where id = %1', [
+          1 => [$lineItem['id'], 'Integer'],
+          2 => [$eventExactCodes['event_code'], 'String'],
+        ]);
+      }
+      return;
+    }
+
     $i = 0;
-    foreach ($lineItems as $lineItem) {
+    foreach ($activeLineItems as $lineItem) {
       $i++;
 
       if ($i == 1) {
@@ -588,10 +638,11 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
 
     // if don't have 2...
     if ($i == 0) {
-      throw new Exception('Bijdrage ' . $contributionID . ' heeft geen line items');
+      throw new Exception('Bijdrage ' . $contributionID . ' heeft geen (actieve) line items');
     }
     if ($i == 1) {
-      // add food
+      // add food: catering per participant = price per day x number of catering
+      // days, the same amount that was subtracted from the event line above
       if ($event_food_price > 0) {
         $params = [
           'entity_id' => $participantId,
@@ -600,9 +651,9 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
           'financial_type_id' => 4, // event fee
           'price_field_id' => 1, // Contribution Amount
           'label' => $eventExactCodes['catering_food'],
-          'unit_price' => $event_food_price,
+          'unit_price' => $event_food_price * $event_num_days,
           'qty' => 1 + $extraParticipantcount,
-          'line_total' => $event_food_price * (1 + $extraParticipantcount),
+          'line_total' => $event_food_price * $event_num_days * (1 + $extraParticipantcount),
         ];
         civicrm_api3('LineItem', 'create', $params);
       }

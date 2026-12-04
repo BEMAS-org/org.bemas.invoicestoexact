@@ -14,8 +14,8 @@
     <url desc="Support">http://www.businessandcode.eu/</url>
     <url desc="Licensing">http://www.gnu.org/licenses/agpl-3.0.html</url>
   </urls>
-  <releaseDate>2026-11-30</releaseDate>
-  <version>1.0.6</version>
+  <releaseDate>2026-12-04</releaseDate>
+  <version>1.0.7</version>
   <develStage>stable</develStage>
   <compatibility>
     <ver>5.38</ver>
