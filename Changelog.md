@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8
+
+- After an event invoice is sent, participants registered by this participant (`registered_by_id`) are only set to "Invoiced" when they were invoiced on this contribution. Participants with **their own contribution** (website orders since org.bemas.websiteapi 2.1.0, e.g. a participant who registers a colleague) keep their status, so their own invoice is not refused with "Status <> ingeschreven of attended". Same filter as the participant count/list fixed in 1.0.7.
+
 ## 1.0.7
 
 Fixes in the event invoice preparation (`InvoiceExact::addOrReplaceLineItems()`, used when the lines are not already split into event + CAT-* lines):

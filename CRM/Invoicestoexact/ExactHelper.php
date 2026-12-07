@@ -280,11 +280,26 @@ class CRM_Invoicestoexact_ExactHelper {
         ];
         CRM_Core_DAO::executeQuery($sql, $sqlParams);
 
-        // update the related participants
-        $sql = 'update civicrm_participant set status_id = %1 where registered_by_id = %2 and status_id in (1, 2)';
+        // update the related participants that were invoiced on this contribution;
+        // participants registered by this one who have their own contribution
+        // (e.g. website orders since websiteapi 2.1.0) are invoiced on that one,
+        // and setting them to Invoiced here would make the export refuse it
+        // ("Status <> ingeschreven of attended") - same filter as
+        // InvoiceExact::getLinkedParticipantCount()
+        $sql = '
+          update civicrm_participant p
+          set p.status_id = %1
+          where p.registered_by_id = %2
+          and p.status_id in (1, 2)
+          and not exists (
+            select 1 from civicrm_participant_payment pp
+            where pp.participant_id = p.id and pp.contribution_id <> %3
+          )
+        ';
         $sqlParams = [
           1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
           2 => [$participant['id'], 'Integer'],
+          3 => [$contributionId, 'Integer'],
         ];
         CRM_Core_DAO::executeQuery($sql, $sqlParams);
       }
