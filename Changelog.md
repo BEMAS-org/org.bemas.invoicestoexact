@@ -2,7 +2,12 @@
 
 ## 1.0.8
 
-- After an event invoice is sent, participants registered by this participant (`registered_by_id`) are only set to "Invoiced" when they were invoiced on this contribution. Participants with **their own contribution** (website orders since org.bemas.websiteapi 2.1.0, e.g. a participant who registers a colleague) keep their status, so their own invoice is not refused with "Status <> ingeschreven of attended". Same filter as the participant count/list fixed in 1.0.7.
+- **Invoicing status on the contribution (GitLab #9).** Where the contribution custom field "Invoicing status" (group `bemas_contribution_data`) exists:
+  - after a successful send, the contribution's invoicing status becomes "Invoiced" ("Cancellation fee invoiced" when it was "Cancellation fee to be invoiced"); the participant status (Registered/Attended/…) is no longer changed to "Invoiced" (16);
+  - the export refuses contributions whose invoicing status is "Invoiced", "Cancellation fee invoiced" or "Sent to Exact" ("Reeds gefactureerd", also without an Exact order number, e.g. manual invoices), "No invoice needed" or "No cancellation fee";
+  - a cancelled registration (status Cancelled) can be invoiced when its contribution is "Cancellation fee to be invoiced".
+  The field and options are looked up by name/label (IDs differ per environment). Where the field doesn't exist (environment not migrated yet), the previous behaviour is kept: participant status "Invoiced" (16), see next point.
+- After an event invoice is sent (previous behaviour, only without the invoicing status field), participants registered by this participant (`registered_by_id`) are only set to "Invoiced" when they were invoiced on this contribution. Participants with **their own contribution** (website orders since org.bemas.websiteapi 2.1.0, e.g. a participant who registers a colleague) keep their status, so their own invoice is not refused with "Status <> ingeschreven of attended". Same filter as the participant count/list fixed in 1.0.7.
 - Invoice lines are sent with the catering (CAT-*) lines last. The first line sets the cost center of the whole invoice; after a fee change ("Change selections") the new event line came after the CAT line, so every line got e.g. `CAT-TC` as cost center instead of the event code. Amounts, articles and the other lines are unchanged.
 
 ## 1.0.7

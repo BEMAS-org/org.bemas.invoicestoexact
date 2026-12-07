@@ -233,7 +233,21 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         if ($dao->role_id != 1) {
           throw new Exception('Rol <> deelnemer');
         }
-        if ($dao->status_id != 1 && $dao->status_id != 2) {
+        // contribution invoicing status (GitLab #9); NULL where the field doesn't exist yet
+        $invoicingStatus = NULL;
+        if (CRM_Invoicestoexact_InvoicingStatus::isAvailable()) {
+          $invoicingStatus = CRM_Invoicestoexact_InvoicingStatus::get($contributionID);
+          $refusal = CRM_Invoicestoexact_InvoicingStatus::refusalMessage($invoicingStatus);
+          if ($refusal) {
+            throw new Exception($refusal);
+          }
+        }
+        // a cancelled registration is only invoiced for its cancellation fee
+        $allowedStatuses = [1, 2];
+        if ($invoicingStatus === CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_TO_BE_INVOICED) {
+          $allowedStatuses[] = 4;
+        }
+        if (!in_array((int) $dao->status_id, $allowedStatuses, TRUE)) {
           throw new Exception('Status <> ingeschreven of attended');
         }
         if ($dao->order_number) {

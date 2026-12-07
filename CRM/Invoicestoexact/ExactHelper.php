@@ -220,8 +220,8 @@ class CRM_Invoicestoexact_ExactHelper {
           self::updateMembershipToCurrent($contributionID);
         }
         elseif ($daoContrib->financial_type == 'Event Fee') {
-          // update the participant status
-          self::updateParticipantToInvoiced($contributionID);
+          // mark the contribution (or, before the #9 migration, the participant) as invoiced
+          self::markEventContributionInvoiced($contributionID);
         }
       }
       else {
@@ -275,6 +275,40 @@ class CRM_Invoicestoexact_ExactHelper {
     }
   }
 
+  /**
+   * After a successful send of an event invoice.
+   *
+   * Since the participant/invoicing status split (GitLab #9) the contribution's
+   * "Invoicing status" becomes "Invoiced" ("Cancellation fee invoiced" when it
+   * was "Cancellation fee to be invoiced"); the participation status
+   * (Registered/Attended/Cancelled…) is left alone. Where the invoicing status
+   * field doesn't exist yet (environment not migrated), the old behaviour is
+   * kept: participant status "Invoiced" (16).
+   *
+   * @param int $contributionId
+   */
+  static function markEventContributionInvoiced($contributionId) {
+    if (CRM_Invoicestoexact_InvoicingStatus::isAvailable()) {
+      $current = CRM_Invoicestoexact_InvoicingStatus::get($contributionId);
+      $new = $current === CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_TO_BE_INVOICED
+        ? CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_INVOICED
+        : CRM_Invoicestoexact_InvoicingStatus::INVOICED;
+      if (!CRM_Invoicestoexact_InvoicingStatus::set($contributionId, $new)) {
+        // option missing (e.g. cancellation fee options not created): never lose the "invoiced" marker
+        CRM_Invoicestoexact_InvoicingStatus::set($contributionId, CRM_Invoicestoexact_InvoicingStatus::INVOICED);
+      }
+      return;
+    }
+
+    self::updateParticipantToInvoiced($contributionId);
+  }
+
+  /**
+   * Old behaviour (before GitLab #9): participant status "Invoiced" (16).
+   * Only used when the contribution invoicing status field doesn't exist.
+   *
+   * @param int $contributionId
+   */
   static function updateParticipantToInvoiced($contributionId) {
     // first get membership id, will be false if not a membership
     $participant = self::getParticipantForContribution($contributionId);
