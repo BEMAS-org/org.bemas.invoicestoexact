@@ -3,6 +3,7 @@
 ## 1.0.8
 
 - After an event invoice is sent, participants registered by this participant (`registered_by_id`) are only set to "Invoiced" when they were invoiced on this contribution. Participants with **their own contribution** (website orders since org.bemas.websiteapi 2.1.0, e.g. a participant who registers a colleague) keep their status, so their own invoice is not refused with "Status <> ingeschreven of attended". Same filter as the participant count/list fixed in 1.0.7.
+- Invoice lines are sent with the catering (CAT-*) lines last. The first line sets the cost center of the whole invoice; after a fee change ("Change selections") the new event line came after the CAT line, so every line got e.g. `CAT-TC` as cost center instead of the event code. Amounts, articles and the other lines are unchanged.
 
 ## 1.0.7
 

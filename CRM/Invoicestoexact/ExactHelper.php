@@ -94,8 +94,16 @@ class CRM_Invoicestoexact_ExactHelper {
         // event code fallback for price option lines (see getEventCodeFallback())
         $eventCodeFallback = self::getEventCodeFallback($contributionID, $daoContrib->financial_type);
 
-        // add the invoice lines
-        $sql = "select * from civicrm_line_item where contribution_id = $contributionID";
+        // add the invoice lines: catering (CAT-*) lines last, so the first line,
+        // which gives the cost center of the whole invoice, is the event line.
+        // Without the ORDER BY the lines came in table order, and after a fee
+        // change ("Change selections") the new event line has a higher id than
+        // the CAT line, so every line got the catering code as cost center.
+        $sql = "
+          select * from civicrm_line_item
+          where contribution_id = $contributionID
+          order by (label like 'CAT-%'), id
+        ";
         $daoContribLines = CRM_Core_DAO::executeQuery($sql);
         $salesInvoiceLines = [];
         $line = -1;
