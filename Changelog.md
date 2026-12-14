@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.9
+
+- **"Sent to Exact" instead of "Invoiced" (GitLab #9, confirmed by BEMAS 14/12/2026).** After a successful send, an event contribution's invoicing status becomes "Sent to Exact". BEMAS sets "Invoiced" (or "Cancellation fee invoiced") by hand once Exact has sent the invoice to the client. When the "Sent to Exact" option doesn't exist, the 1.0.8 behaviour is kept (straight to "Invoiced" / "Cancellation fee invoiced").
+- The export refuses contributions on "Sent to Exact" with "Reeds naar Exact gestuurd" (was "Reeds gefactureerd"), so they are not sent twice.
+
 ## 1.0.8
 
 - **Invoicing status on the contribution (GitLab #9).** Where the contribution custom field "Invoicing status" (group `bemas_contribution_data`) exists:

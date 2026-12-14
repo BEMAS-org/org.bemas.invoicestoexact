@@ -220,8 +220,8 @@ class CRM_Invoicestoexact_ExactHelper {
           self::updateMembershipToCurrent($contributionID);
         }
         elseif ($daoContrib->financial_type == 'Event Fee') {
-          // mark the contribution (or, before the #9 migration, the participant) as invoiced
-          self::markEventContributionInvoiced($contributionID);
+          // mark the contribution as "Sent to Exact" (or, before the #9 migration, the participant as invoiced)
+          self::markEventContributionSentToExact($contributionID);
         }
       }
       else {
@@ -279,16 +279,26 @@ class CRM_Invoicestoexact_ExactHelper {
    * After a successful send of an event invoice.
    *
    * Since the participant/invoicing status split (GitLab #9) the contribution's
-   * "Invoicing status" becomes "Invoiced" ("Cancellation fee invoiced" when it
-   * was "Cancellation fee to be invoiced"); the participation status
-   * (Registered/Attended/Cancelled…) is left alone. Where the invoicing status
-   * field doesn't exist yet (environment not migrated), the old behaviour is
-   * kept: participant status "Invoiced" (16).
+   * "Invoicing status" becomes "Sent to Exact": the sales invoice exists in
+   * Exact, but it is still a draft until BEMAS processes it there. The move to
+   * "Invoiced" ("Cancellation fee invoiced" for a cancelled registration) happens
+   * later. The participation status (Registered/Attended/Cancelled…) is left alone.
+   *
+   * Fallbacks:
+   * - "Sent to Exact" option missing: 1.0.8 behaviour, straight to "Invoiced"
+   *   ("Cancellation fee invoiced" when it was "Cancellation fee to be invoiced");
+   * - invoicing status field missing (environment not migrated): participant
+   *   status "Invoiced" (16), as before GitLab #9.
    *
    * @param int $contributionId
    */
-  static function markEventContributionInvoiced($contributionId) {
+  static function markEventContributionSentToExact($contributionId) {
     if (CRM_Invoicestoexact_InvoicingStatus::isAvailable()) {
+      if (CRM_Invoicestoexact_InvoicingStatus::set($contributionId, CRM_Invoicestoexact_InvoicingStatus::SENT_TO_EXACT)) {
+        return;
+      }
+
+      // no "Sent to Exact" option: mark as invoiced right away
       $current = CRM_Invoicestoexact_InvoicingStatus::get($contributionId);
       $new = $current === CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_TO_BE_INVOICED
         ? CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_INVOICED

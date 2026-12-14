@@ -24,7 +24,8 @@ class CRM_Invoicestoexact_InvoicingStatus {
   const SENT_TO_EXACT = 'sent_to_exact';
 
   /**
-   * Statuses for which the Exact export must refuse the contribution.
+   * Statuses for which the Exact export must refuse the contribution
+   * (see refusalMessage()).
    */
   const DONE = [
     self::INVOICED,
@@ -184,8 +185,10 @@ class CRM_Invoicestoexact_InvoicingStatus {
     switch ($key) {
       case self::INVOICED:
       case self::CANCELLATION_FEE_INVOICED:
-      case self::SENT_TO_EXACT:
         return 'Reeds gefactureerd';
+
+      case self::SENT_TO_EXACT:
+        return 'Reeds naar Exact gestuurd';
 
       case self::NO_INVOICE_NEEDED:
         return 'Geen factuur nodig (facturatiestatus)';
