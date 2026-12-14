@@ -94,8 +94,16 @@ class CRM_Invoicestoexact_ExactHelper {
         // event code fallback for price option lines (see getEventCodeFallback())
         $eventCodeFallback = self::getEventCodeFallback($contributionID, $daoContrib->financial_type);
 
-        // add the invoice lines
-        $sql = "select * from civicrm_line_item where contribution_id = $contributionID";
+        // add the invoice lines: catering (CAT-*) lines last, so the first line,
+        // which gives the cost center of the whole invoice, is the event line.
+        // Without the ORDER BY the lines came in table order, and after a fee
+        // change ("Change selections") the new event line has a higher id than
+        // the CAT line, so every line got the catering code as cost center.
+        $sql = "
+          select * from civicrm_line_item
+          where contribution_id = $contributionID
+          order by (label like 'CAT-%'), id
+        ";
         $daoContribLines = CRM_Core_DAO::executeQuery($sql);
         $salesInvoiceLines = [];
         $line = -1;
@@ -212,8 +220,8 @@ class CRM_Invoicestoexact_ExactHelper {
           self::updateMembershipToCurrent($contributionID);
         }
         elseif ($daoContrib->financial_type == 'Event Fee') {
-          // update the participant status
-          self::updateParticipantToInvoiced($contributionID);
+          // mark the contribution as "Sent to Exact" (or, before the #9 migration, the participant as invoiced)
+          self::markEventContributionSentToExact($contributionID);
         }
       }
       else {
@@ -267,6 +275,50 @@ class CRM_Invoicestoexact_ExactHelper {
     }
   }
 
+  /**
+   * After a successful send of an event invoice.
+   *
+   * Since the participant/invoicing status split (GitLab #9) the contribution's
+   * "Invoicing status" becomes "Sent to Exact": the sales invoice exists in
+   * Exact, but it is still a draft until BEMAS processes it there. The move to
+   * "Invoiced" ("Cancellation fee invoiced" for a cancelled registration) happens
+   * later. The participation status (Registered/Attended/Cancelled…) is left alone.
+   *
+   * Fallbacks:
+   * - "Sent to Exact" option missing: 1.0.8 behaviour, straight to "Invoiced"
+   *   ("Cancellation fee invoiced" when it was "Cancellation fee to be invoiced");
+   * - invoicing status field missing (environment not migrated): participant
+   *   status "Invoiced" (16), as before GitLab #9.
+   *
+   * @param int $contributionId
+   */
+  static function markEventContributionSentToExact($contributionId) {
+    if (CRM_Invoicestoexact_InvoicingStatus::isAvailable()) {
+      if (CRM_Invoicestoexact_InvoicingStatus::set($contributionId, CRM_Invoicestoexact_InvoicingStatus::SENT_TO_EXACT)) {
+        return;
+      }
+
+      // no "Sent to Exact" option: mark as invoiced right away
+      $current = CRM_Invoicestoexact_InvoicingStatus::get($contributionId);
+      $new = $current === CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_TO_BE_INVOICED
+        ? CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_INVOICED
+        : CRM_Invoicestoexact_InvoicingStatus::INVOICED;
+      if (!CRM_Invoicestoexact_InvoicingStatus::set($contributionId, $new)) {
+        // option missing (e.g. cancellation fee options not created): never lose the "invoiced" marker
+        CRM_Invoicestoexact_InvoicingStatus::set($contributionId, CRM_Invoicestoexact_InvoicingStatus::INVOICED);
+      }
+      return;
+    }
+
+    self::updateParticipantToInvoiced($contributionId);
+  }
+
+  /**
+   * Old behaviour (before GitLab #9): participant status "Invoiced" (16).
+   * Only used when the contribution invoicing status field doesn't exist.
+   *
+   * @param int $contributionId
+   */
   static function updateParticipantToInvoiced($contributionId) {
     // first get membership id, will be false if not a membership
     $participant = self::getParticipantForContribution($contributionId);
@@ -280,11 +332,26 @@ class CRM_Invoicestoexact_ExactHelper {
         ];
         CRM_Core_DAO::executeQuery($sql, $sqlParams);
 
-        // update the related participants
-        $sql = 'update civicrm_participant set status_id = %1 where registered_by_id = %2 and status_id in (1, 2)';
+        // update the related participants that were invoiced on this contribution;
+        // participants registered by this one who have their own contribution
+        // (e.g. website orders since websiteapi 2.1.0) are invoiced on that one,
+        // and setting them to Invoiced here would make the export refuse it
+        // ("Status <> ingeschreven of attended") - same filter as
+        // InvoiceExact::getLinkedParticipantCount()
+        $sql = '
+          update civicrm_participant p
+          set p.status_id = %1
+          where p.registered_by_id = %2
+          and p.status_id in (1, 2)
+          and not exists (
+            select 1 from civicrm_participant_payment pp
+            where pp.participant_id = p.id and pp.contribution_id <> %3
+          )
+        ';
         $sqlParams = [
           1 => [CRM_Invoicestoexact_Config::singleton()->getInvoicedParticipantStatusId(), 'Integer'],
           2 => [$participant['id'], 'Integer'],
+          3 => [$contributionId, 'Integer'],
         ];
         CRM_Core_DAO::executeQuery($sql, $sqlParams);
       }
