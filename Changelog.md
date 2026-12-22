@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.10
+
+- **PO hold (GitLab #27, Odoo 15517, agreed with BEMAS 15/12/2026).** The export holds a contribution (event or membership) instead of sending it to Exact when:
+  - its PO status (contribution field `_PO_requested`, label "PO status") is "PO will follow later": "PO volgt later: vul het PO-nummer in en zet de PO status op "PO number provided"";
+  - its invoicing status is "PO requested": "PO aangevraagd (facturatiestatus "PO requested"): wacht op het PO-nummer".
+  Once the PO number is filled in and the status is changed, the contribution can be sent as usual. Field and options are looked up by name/label; where they don't exist, nothing is held.
+
 ## 1.0.9
 
 - **"Sent to Exact" instead of "Invoiced" (GitLab #9, confirmed by BEMAS 14/12/2026).** After a successful send, an event contribution's invoicing status becomes "Sent to Exact". BEMAS sets "Invoiced" (or "Cancellation fee invoiced") by hand once Exact has sent the invoice to the client. When the "Sent to Exact" option doesn't exist, the 1.0.8 behaviour is kept (straight to "Invoiced" / "Cancellation fee invoiced").
