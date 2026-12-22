@@ -242,6 +242,11 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
             throw new Exception($refusal);
           }
         }
+        // PO hold (GitLab #27): PO will follow later / invoicing status "PO requested"
+        $poHold = CRM_Invoicestoexact_PoStatus::holdMessage($contributionID);
+        if ($poHold) {
+          throw new Exception($poHold);
+        }
         // a cancelled registration is only invoiced for its cancellation fee
         $allowedStatuses = [1, 2];
         if ($invoicingStatus === CRM_Invoicestoexact_InvoicingStatus::CANCELLATION_FEE_TO_BE_INVOICED) {
@@ -775,6 +780,11 @@ class CRM_Invoicestoexact_Form_Task_InvoiceExact extends CRM_Contribute_Form_Tas
         // validate the contribution
         if (!empty($dao->exact_order_number)) {
           throw new Exception('Bijdrage heeft al een Exact ordernummer en de factuur is al verstuurd naar Exact.');
+        }
+        // PO hold (GitLab #27): PO will follow later / invoicing status "PO requested"
+        $poHold = CRM_Invoicestoexact_PoStatus::holdMessage($contributionID);
+        if ($poHold) {
+          throw new Exception($poHold);
         }
         if (empty($dao->contact_code)) {
           throw new Exception('Contact heeft geen Exact contact code');

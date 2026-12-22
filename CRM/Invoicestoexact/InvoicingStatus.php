@@ -22,6 +22,8 @@ class CRM_Invoicestoexact_InvoicingStatus {
   const NO_CANCELLATION_FEE = 'no_cancellation_fee';
   const NO_INVOICE_NEEDED = 'no_invoice_needed';
   const SENT_TO_EXACT = 'sent_to_exact';
+  // "PO requested" (GitLab #27): the export holds these, see CRM_Invoicestoexact_PoStatus
+  const PO_REQUESTED = 'po_requested';
 
   /**
    * Statuses for which the Exact export must refuse the contribution
@@ -113,6 +115,7 @@ class CRM_Invoicestoexact_InvoicingStatus {
       'nocancellationfee' => self::NO_CANCELLATION_FEE,
       'noinvoiceneeded' => self::NO_INVOICE_NEEDED,
       'senttoexact' => self::SENT_TO_EXACT,
+      'porequested' => self::PO_REQUESTED,
     ];
     return $map[self::normalize($text)] ?? NULL;
   }
